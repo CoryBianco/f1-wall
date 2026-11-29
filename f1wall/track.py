@@ -58,16 +58,23 @@ class FittedTrack:
         self.xy = [(ox + (px - mx) * scale, oy + (py - my) * scale) for px, py in rot]
         self.ts = [p[2] for p in track.points]
 
-        # rasterise the outline densely so there are no gaps between samples
-        pixels = set()
+        # Rasterise the centre line densely (no gaps between samples), remembering how far round the
+        # lap each pixel is so it can be coloured by mini-sector.
+        center = {}
         n = len(self.xy)
         for i in range(n):
             (x0, y0), (x1, y1) = self.xy[i], self.xy[(i + 1) % n]
+            t0, t1 = self.ts[i], (self.ts[i + 1] if i + 1 < n else 1.0)
             steps = int(math.hypot(x1 - x0, y1 - y0) * 2) + 1
             for s in range(steps):
                 f = s / steps
-                pixels.add((round(x0 + (x1 - x0) * f), round(y0 + (y1 - y0) * f)))
-        self.pixels = sorted(pixels)
+                p = (round(x0 + (x1 - x0) * f), round(y0 + (y1 - y0) * f))
+                center.setdefault(p, t0 + (t1 - t0) * f)
+        self.center = [(x, y, t) for (x, y), t in center.items()]
+        # the track's edges: everything one pixel either side of the centre line, so it's 3 dots wide
+        self.edge = sorted(
+            {(x + dx, y + dy) for x, y in center for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - center.keys()
+        )
         self.start = self.at(0.0)
 
     def at(self, frac):

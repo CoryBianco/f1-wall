@@ -25,6 +25,7 @@ def main():
     p.add_argument("--loop", action="store_true", help="restart the replay when it ends")
     p.add_argument("--delay", type=float, default=0.0, help="live only: hold data back this many seconds to match a delayed stream")
     p.add_argument("--record", metavar="FILE", help="live only: also save the feed to this file")
+    p.add_argument("--focus", metavar="TLA", help="driver to feature on the map (e.g. VER); default is the leader")
     p.add_argument("--output", choices=["emulator", "matrix"], default="emulator")
     p.add_argument("--port", type=int, default=8075, help="emulator port")
     p.add_argument("--fps", type=float, default=10)
@@ -55,7 +56,7 @@ def main():
         label = "LIVE"
 
     state = FeedState()
-    race = RaceModel(state)
+    race = RaceModel(state, args.focus)
     screen = RaceScreen(label)
     frame = Frame(WIDTH, HEIGHT)
     tick = 1.0 / args.fps

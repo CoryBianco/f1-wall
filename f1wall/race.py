@@ -1,6 +1,7 @@
 """Turns raw live-timing topics into what the wall shows: order, gaps, tyres, car positions and alerts."""
 import collections
 import dataclasses
+import re
 import time
 
 from f1wall.util import hex_rgb, items, seconds, seq
@@ -15,6 +16,34 @@ ORANGE = (255, 140, 0)
 RED = (255, 42, 42)
 YELLOW = (255, 214, 0)
 WHITE = (237, 237, 237)
+
+CAR_REF = re.compile(r"\b(\d{1,2}) \(([A-Z]{3})\)")  # "CAR 18 (STR)", "CARS 41 (LIN) AND 30 (LAW)"
+TIME_PENALTY = re.compile(r"(\d+) SECOND TIME PENALTY")
+STOP_GO = re.compile(r"STOP[ /-]?(AND )?GO")
+
+
+def steward_action(text):
+    """Classify a stewards' race-control message.
+
+    Returns ("investigation" | "cleared" | "penalty" | "served", detail) or None for anything else.
+    """
+    t = text.upper()
+    if "DELETED" in t:  # track-limits lap deletions name cars too, but aren't steward decisions
+        return None
+    if "PENALTY SERVED" in t:
+        return "served", None
+    m = TIME_PENALTY.search(t)
+    if m and "GRID" not in t:
+        return "penalty", f"{m.group(1)}S"
+    if "DRIVE THROUGH" in t:
+        return "penalty", "DT"
+    if STOP_GO.search(t) and "PENALTY" in t:
+        return "penalty", "SG"
+    if "NO FURTHER" in t or "NO INVESTIGATION" in t:
+        return "cleared", None
+    if "UNDER INVESTIGATION" in t or "WILL BE INVESTIGATED" in t or " NOTED" in t:
+        return "investigation", None
+    return None
 
 
 @dataclasses.dataclass
@@ -32,6 +61,12 @@ class Car:
     tyre_age: object
     grid: object
     progress: object = None  # 0..1 around the lap, estimated from mini-sectors
+    segments: list = dataclasses.field(default_factory=list)  # mini-sector statuses this lap, in order
+    sectors: list = dataclasses.field(default_factory=list)  # (value, previous value, overall best, personal best)
+    best_lap: object = None  # seconds
+    fastest: bool = False  # holds the fastest lap of the session
+    investigation: bool = False  # noted or under investigation by the stewards
+    penalty: object = None  # e.g. "5S", "DT", "SG" until served
 
 
 @dataclasses.dataclass
@@ -44,8 +79,9 @@ class RaceModel:
     ALERT_SECONDS = 4.0  # wall-clock time each alert stays up
     SETTLE_SECONDS = 1.0  # an order change must hold this long before it counts as an overtake
 
-    def __init__(self, state):
+    def __init__(self, state, focus=None):
         self.state = state
+        self.focus = focus.upper() if focus else None  # driver to feature on the map; the leader if unset
         self.cars = []
         self.battles = []
         self.now = 0.0
@@ -61,11 +97,13 @@ class RaceModel:
         self.prev_laps = {}
         self.lap_intervals = collections.defaultdict(lambda: collections.deque(maxlen=2))
         self.battle_keys = set()
+        self.battle_alerted = {}
         self.pending_order = None
         self.pending_since = 0.0
         self.stable_order = None
         self.prev_track = None
         self.rc_seen = None
+        self.stewards = {}  # car number -> {"inv": bool, "pen": "5S" | "DT" | "SG" | None}
         self.finished = False
         self.alerts = collections.deque()
         self.alert = None
@@ -150,6 +188,12 @@ class RaceModel:
             stints = seq(a.get("Stints"))
             last = stints[-1] if stints and isinstance(stints[-1], dict) else {}
             grid = a.get("GridPos")
+            segments, sectors = [], []
+            for s in seq(line.get("Sectors")):
+                if not isinstance(s, dict):
+                    continue
+                segments += [(g.get("Status") or 0) if isinstance(g, dict) else 0 for g in seq(s.get("Segments"))]
+                sectors.append((s.get("Value") or "", s.get("PreviousValue") or "", bool(s.get("OverallFastest")), bool(s.get("PersonalFastest"))))
             cars.append(
                 Car(
                     num=num,
@@ -164,6 +208,9 @@ class RaceModel:
                     compound=COMPOUND.get(str(last.get("Compound") or "").upper(), "") if last else "",
                     tyre_age=last.get("TotalLaps"),
                     grid=int(grid) if str(grid or "").isdigit() and int(grid) > 0 else None,
+                    segments=segments,
+                    sectors=sectors,
+                    best_lap=seconds((line.get("BestLapTime") or {}).get("Value")),
                 )
             )
         cars.sort(key=lambda c: c.pos)
@@ -180,6 +227,14 @@ class RaceModel:
         self._overtakes(now)
         self._track_status()
         self._race_control()
+
+        timed = [c for c in cars if c.best_lap]
+        fastest = min(timed, key=lambda c: c.best_lap) if timed else None
+        for c in cars:
+            c.fastest = c is fastest
+            s = self.stewards.get(c.num) or {}
+            c.investigation = bool(s.get("inv"))
+            c.penalty = s.get("pen")
 
         if self.alert is None or wall >= self.alert_until:
             self.alert = None
@@ -220,8 +275,11 @@ class RaceModel:
                 battles.append((ahead, c, iv))
         keys = {(a.num, c.num) for a, c, _ in battles}
         for a, c, _ in battles:
-            if (a.num, c.num) not in self.battle_keys:
+            key = (a.num, c.num)
+            # announce a battle once; if the gap flickers over 1.2 s and back, don't announce it again for 5 minutes
+            if key not in self.battle_keys and now - self.battle_alerted.get(key, -1e9) > 300:
                 self._push(f"BATTLE FOR P{a.pos}", AMBER)
+                self.battle_alerted[key] = now
         self.battle_keys = keys
         self.battles = battles
 
@@ -264,17 +322,37 @@ class RaceModel:
 
     def _race_control(self):
         msgs = seq((self.state.get("RaceControlMessages", {}) or {}).get("Messages"))
-        if self.rc_seen is None:
-            self.rc_seen = len(msgs)
-            self.finished = any(isinstance(m, dict) and m.get("Flag") == "CHEQUERED" for m in msgs)
-            return
-        for m in msgs[self.rc_seen:]:
-            if isinstance(m, dict) and m.get("Flag") == "CHEQUERED" and not self.finished:
+        first = self.rc_seen is None  # messages already there when we joined: apply them, but don't announce
+        for m in msgs[0 if first else self.rc_seen:]:
+            if not isinstance(m, dict):
+                continue
+            if m.get("Flag") == "CHEQUERED":
+                if not self.finished and not first:
+                    self._push("CHEQUERED FLAG", WHITE, urgent=True)
+                    if self.cars:
+                        self._push(f"WINNER {self.cars[0].tla}", WHITE)
                 self.finished = True
-                self._push("CHEQUERED FLAG", WHITE, urgent=True)
-                if self.cars:
-                    self._push(f"WINNER {self.cars[0].tla}", WHITE)
+            elif m.get("Category") != "Flag":
+                self._stewards(m.get("Message") or "", announce=not first)
         self.rc_seen = len(msgs)
+
+    def _stewards(self, text, announce):
+        action = steward_action(text)
+        if not action:
+            return
+        kind, detail = action
+        for num, tla in CAR_REF.findall(text.upper()):
+            s = self.stewards.setdefault(num, {"inv": False, "pen": None})
+            if kind == "investigation":
+                s["inv"] = True
+            elif kind == "cleared":
+                s["inv"] = False
+            elif kind == "penalty":
+                s["inv"], s["pen"] = False, detail
+                if announce:
+                    self._push(f"PENALTY {tla}", RED)
+            elif kind == "served":
+                s["pen"] = None
 
     # ---- what to show -----------------------------------------------------------------
 
@@ -286,6 +364,25 @@ class RaceModel:
     @property
     def track_state(self):
         return self.prev_track or "green"
+
+    @property
+    def featured(self):
+        """The car whose mini-sectors and sector times the map shows: --focus if it's running, else the leader."""
+        if self.focus:
+            for c in self.cars:
+                if c.tla == self.focus and not c.retired:
+                    return c
+        return self.cars[0] if self.cars else None
+
+    def segment_bounds(self):
+        """Where each mini-sector starts and ends, as fractions of a lap (by time), or None until known."""
+        if not self.nseg:
+            return None
+        lap, acc, out = sum(self.seg_dur), 0.0, [0.0]
+        for d in self.seg_dur:
+            acc += d
+            out.append(acc / lap)
+        return out
 
     def header(self):
         info = self.state.get("SessionInfo", {}) or {}
