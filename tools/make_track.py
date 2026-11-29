@@ -18,6 +18,7 @@ API = "https://api.openf1.org/v1"
 TRACKS = pathlib.Path(__file__).resolve().parent.parent / "tracks"
 sys.path.insert(0, str(TRACKS.parent))
 
+from f1wall.openf1 import SSL  # noqa: E402
 from f1wall.util import parse_ts  # noqa: E402
 
 
@@ -28,7 +29,7 @@ def get(endpoint, **params):
     req = urllib.request.Request(url, headers={"User-Agent": "f1-wall"})
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=60, context=SSL) as r:
                 time.sleep(0.4)  # stay under the free tier's 3 requests a second
                 return json.load(r)
         except urllib.error.HTTPError as e:

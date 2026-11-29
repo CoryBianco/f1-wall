@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0c0d">
+<title>Wall remote</title>
+<style>
+  :root { --bg: #0c0c0d; --card: #17171a; --card-hi: #202024; --line: #2a2a2f; --text: #f3f3f4; --muted: #8e8e96; --red: #e10600; --green: #2bd45a; }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; background: var(--bg); }
+  body {
+    margin: 0 auto; max-width: 560px; color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  }
+  button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 20px; font-weight: 700; margin: 0; }
+  .meta { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; text-align: right; }
+  .preview { margin: 14px 0 12px; border-radius: 12px; overflow: hidden; background: #000; border: 1px solid var(--line); }
+  .preview canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+
+  .now { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 16px;
+         background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .now .what { flex: 1; min-width: 140px; font-size: 15px; }
+  .now .what small { display: block; color: var(--muted); font-size: 13px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); margin-right: 6px; vertical-align: 1px; }
+  .dot.replay { background: #4aa3ff; }
+  .speeds { display: flex; gap: 4px; }
+  .chip { min-height: 36px; min-width: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; font-size: 14px; }
+  .chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+  .primary { min-height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--red); background: var(--red); color: #fff; font-size: 14px; font-weight: 600; }
+
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--card); border-radius: 12px; margin-bottom: 14px; }
+  .tabs button { min-height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-weight: 600; font-size: 15px; }
+  .tabs button[aria-selected="true"] { background: var(--card-hi); color: var(--text); }
+  [hidden] { display: none !important; }
+
+  .note { min-height: 20px; font-size: 14px; color: var(--muted); margin: 0 0 10px; }
+  .note.error { color: #ff7a7a; }
+  .list { display: grid; gap: 6px; }
+  button.row {
+    --team: #888; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0 14px 0 0;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px; text-align: left; overflow: hidden;
+  }
+  button.row:active { background: var(--card-hi); }
+  .row .bar { width: 6px; align-self: stretch; background: var(--team); flex: none; }
+  .row .pos { width: 22px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .row .tla { width: 46px; font-weight: 700; letter-spacing: .05em; flex: none; }
+  .row .name { flex: 1; min-width: 0; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .tick { flex: none; font-size: 13px; font-weight: 600; color: var(--team); display: none; }
+  .row[aria-pressed="true"] { border-color: var(--team); background: color-mix(in srgb, var(--team) 16%, var(--card)); }
+  .row[aria-pressed="true"] .tick { display: inline; }
+  .row.out { opacity: .45; }
+  .leader { margin-bottom: 14px; }
+
+  .years { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 10px; }
+  .race { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .race.playing { border-color: #4aa3ff; }
+  .race .info { flex: 1; min-width: 0; }
+  .race .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .race .sub { color: var(--muted); font-size: 13px; }
+  .race .sub .err { color: #ff7a7a; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .05em; padding: 1px 6px; border-radius: 5px; background: #33302a; color: #f5c86a; margin-left: 6px; vertical-align: 2px; }
+  .seen { min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .seen[aria-pressed="true"] { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, var(--line)); }
+  .play { min-height: 36px; min-width: 64px; padding: 0 12px; border-radius: 8px; border: 0; background: var(--text); color: var(--bg); font-size: 14px; font-weight: 700; }
+  .play:disabled { opacity: .5; cursor: default; }
+  .subhead { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 4px 0 8px; }
+  #recs { margin-bottom: 18px; }
+  .linkish { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 14px; padding: 6px 0; }
+  footer { margin-top: 20px; font-size: 14px; text-align: center; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Wall remote</h1>
+  <span class="meta" id="meta"></span>
+</header>
+<div class="preview"><canvas id="wall" width="256" height="128" role="img" aria-label="Live preview of the wall"></canvas></div>
+
+<div class="now" id="now">
+  <div class="what" id="what"><span class="dot"></span>Live timing</div>
+  <div class="speeds" id="speeds" hidden></div>
+  <button class="primary" id="golive" hidden>Back to live</button>
+</div>
+
+<div class="tabs" role="tablist">
+  <button role="tab" id="tab-driver" aria-selected="true" aria-controls="panel-driver">Driver</button>
+  <button role="tab" id="tab-races" aria-selected="false" aria-controls="panel-races">Races</button>
+</div>
+
+<section id="panel-driver" role="tabpanel" aria-labelledby="tab-driver">
+  <p class="note" id="note" role="status"></p>
+  <button class="row leader" id="leader" aria-pressed="false" style="--team: #e10600">
+    <span class="bar"></span><span class="pos"></span><span class="tla">P1</span>
+    <span class="name">Follow the leader</span><span class="tick">Following</span>
+  </button>
+  <div class="list" id="list"></div>
+</section>
+
+<section id="panel-races" role="tabpanel" aria-labelledby="tab-races" hidden>
+  <div id="recs-wrap" hidden>
+    <h3 class="subhead">Your recordings</h3>
+    <div class="list" id="recs"></div>
+    <h3 class="subhead">Every race since 2023</h3>
+  </div>
+  <p class="note" id="races-note" role="status">Pick a race to play it on the wall. Results stay hidden, so nothing is spoiled.</p>
+  <div class="years" id="years"></div>
+  <div class="list" id="races"></div>
+  <button class="linkish" id="refresh">Refresh the race list</button>
+</section>
+
+<footer><a href="/preview">Open the full-size preview</a></footer>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = null, races = null, year = null, shownState = '', shownRaces = '';
+
+function store(key, value) { try { value === undefined ? localStorage.getItem(key) : localStorage.setItem(key, value); } catch {} }
+function recall(key) { try { return localStorage.getItem(key); } catch { return null; } }
+
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+function offline(where) {
+  where.textContent = "Can't reach the wall. Check that it's running and on the same Wi-Fi.";
+  where.classList.add('error');
+  shownState = shownRaces = '';
+}
+
+// ---- tabs -------------------------------------------------------------------------------
+function showTab(name) {
+  for (const t of ['driver', 'races']) {
+    $('tab-' + t).setAttribute('aria-selected', String(t === name));
+    $('panel-' + t).hidden = t !== name;
+  }
+  store('tab', name);
+  if (name === 'races') loadRaces();
+}
+$('tab-driver').onclick = () => showTab('driver');
+$('tab-races').onclick = () => showTab('races');
+
+// ---- what's showing, and the driver list ------------------------------------------------
+function renderState(s) {
+  const key = JSON.stringify(s);
+  if (key === shownState) return;
+  shownState = key;
+  state = s;
+  meta.textContent = [...new Set([s.session, s.header].filter(Boolean))].join(' · ');
+
+  const replay = s.mode === 'replay';
+  const what = $('what');
+  what.replaceChildren();
+  const dot = document.createElement('span');
+  dot.className = 'dot' + (replay ? ' replay' : '');
+  what.append(dot, replay ? 'Replay' : 'Live timing');
+  if (replay && s.replay) {
+    const small = document.createElement('small');
+    small.textContent = `${s.replay.year} ${s.replay.name}${s.replay.session !== 'Race' ? ' · ' + s.replay.session : ''}`;
+    what.append(small);
+  }
+  $('golive').hidden = !replay;
+  const speeds = $('speeds');
+  speeds.hidden = !replay;
+  speeds.replaceChildren(...s.speeds.map(v => {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.textContent = v + '×';
+    b.setAttribute('aria-pressed', String(v === s.speed));
+    b.setAttribute('aria-label', `Play at ${v} times speed`);
+    b.onclick = () => post('/api/speed', { speed: v }).then(loadState, () => offline($('note')));
+    return b;
+  }));
+
+  $('leader').setAttribute('aria-pressed', String(!s.focus));
+  const note = $('note');
+  note.classList.remove('error');
+  note.textContent = s.focus && s.featured !== s.focus ? `${s.focus} isn't running right now, so the wall is following the leader.` : '';
+  $('list').replaceChildren(...s.drivers.map(d => {
+    const b = document.createElement('button');
+    b.className = 'row' + (d.retired ? ' out' : '');
+    b.style.setProperty('--team', d.color);
+    b.dataset.tla = d.tla;
+    b.setAttribute('aria-pressed', String(s.focus === d.tla));
+    b.innerHTML = '<span class="bar"></span><span class="pos"></span><span class="tla"></span><span class="name"></span><span class="tick">Following</span>';
+    b.querySelector('.pos').textContent = d.pos;
+    b.querySelector('.tla').textContent = d.tla;
+    b.querySelector('.name').textContent = [d.name, d.team].filter(Boolean).join(' · ');
+    return b;
+  }));
+  if (races) renderRaces(races, true);
+}
+
+async function loadState() {
+  try { renderState(await (await fetch('/api/state', { cache: 'no-store' })).json()); } catch { offline($('note')); }
+}
+async function focus(tla) {
+  try { renderState(await post('/api/focus', { tla })); setTimeout(preview, 150); } catch { offline($('note')); }
+}
+$('leader').onclick = () => focus(null);
+$('list').addEventListener('click', e => { const b = e.target.closest('button.row'); if (b) focus(b.dataset.tla); });
+$('golive').onclick = () => post('/api/live').then(() => setTimeout(loadState, 400), () => offline($('note')));
+
+// ---- races --------------------------------------------------------------------------------
+function statusText(r) {
+  if (r.status && r.status.state === 'error') return { text: r.status.detail, error: true };
+  if (r.status) return { text: r.status.state === 'queued' ? 'Waiting to download…' : `Downloading… ${r.status.detail}` };
+  return { text: r.downloaded ? 'Ready to play' : 'Downloads when you press play (about a minute)' };
+}
+
+function renderRaces(data, force) {
+  const key = JSON.stringify(data) + (state && state.replay ? state.replay.key : '');
+  if (key === shownRaces && !force) return;
+  shownRaces = key;
+  races = data;
+  const note = $('races-note');
+  note.classList.toggle('error', Boolean(data.message));
+  note.textContent = data.message
+    || (data.refreshing && !data.races.length ? 'Loading the race list from OpenF1…'
+    : !data.races.length ? 'No races yet. Refresh the list to load them from OpenF1.'
+    : 'Pick a race to play it on the wall. Results stay hidden, so nothing is spoiled.');
+
+  const recs = data.recordings || [];
+  const playingFile = state && state.mode === 'replay' && state.replay ? state.replay.recording : null;
+  $('recs-wrap').hidden = !recs.length;
+  $('recs').replaceChildren(...recs.map(r => {
+    const row = document.createElement('div');
+    row.className = 'race' + (r.id === playingFile ? ' playing' : '');
+    const info = document.createElement('div');
+    info.className = 'info';
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = [r.year, r.name].filter(Boolean).join(' ');
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    sub.textContent = r.id === playingFile ? 'Playing on the wall' : [r.session, r.laps].filter(Boolean).join(' · ') || r.id;
+    info.append(title, sub);
+    const play = document.createElement('button');
+    play.className = 'play';
+    play.textContent = 'Play';
+    play.setAttribute('aria-label', `Play your recording of ${title.textContent} on the wall`);
+    play.onclick = () => post('/api/play', { recording: r.id }).then(() => setTimeout(loadState, 600), () => offline($('races-note')));
+    row.append(info, play);
+    return row;
+  }));
+
+  const years = [...new Set(data.races.map(r => r.year))];
+  if (!years.includes(year)) year = years[0] ?? null;
+  $('years').replaceChildren(...years.map(y => {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.textContent = y;
+    b.setAttribute('aria-pressed', String(y === year));
+    b.onclick = () => { year = y; renderRaces(races, true); };
+    return b;
+  }));
+
+  const playing = state && state.mode === 'replay' && state.replay ? state.replay.key : null;
+  $('races').replaceChildren(...data.races.filter(r => r.year === year).map(r => {
+    const row = document.createElement('div');
+    row.className = 'race' + (r.key === playing ? ' playing' : '');
+    const info = document.createElement('div');
+    info.className = 'info';
+    const title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = r.name;
+    if (r.session !== 'Race') {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = r.session.toUpperCase();
+      title.append(tag);
+    }
+    const sub = document.createElement('div');
+    sub.className = 'sub';
+    const st = r.key === playing ? { text: 'Playing on the wall' } : statusText(r);
+    const date = new Date(r.date + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const span = document.createElement('span');
+    span.textContent = st.text;
+    if (st.error) span.className = 'err';
+    sub.append(date + ' · ', span);
+    info.append(title, sub);
+
+    const seen = document.createElement('button');
+    seen.className = 'seen';
+    seen.setAttribute('aria-pressed', String(r.watched));
+    seen.textContent = r.watched ? '✓ Watched' : 'Watched?';
+    seen.setAttribute('aria-label', r.watched ? `Mark ${r.name} as not watched` : `Mark ${r.name} as watched`);
+    seen.onclick = () => post('/api/watched', { key: r.key, watched: !r.watched }).then(loadRaces, () => offline($('races-note')));
+
+    const play = document.createElement('button');
+    play.className = 'play';
+    const busy = r.status && r.status.state !== 'error';
+    play.textContent = busy ? '…' : 'Play';
+    play.disabled = Boolean(busy);
+    play.setAttribute('aria-label', `Play ${r.year} ${r.name} ${r.session} on the wall`);
+    play.onclick = () => post('/api/play', { key: r.key }).then(() => { loadRaces(); setTimeout(loadState, 600); }, () => offline($('races-note')));
+
+    row.append(info, seen, play);
+    return row;
+  }));
+}
+
+async function loadRaces() {
+  try { renderRaces(await (await fetch('/api/races', { cache: 'no-store' })).json()); } catch { offline($('races-note')); }
+}
+$('refresh').onclick = () => post('/api/races/refresh').then(() => setTimeout(loadRaces, 500), () => offline($('races-note')));
+
+// ---- a small live copy of the wall, one canvas pixel per LED -------------------------------
+const ctx = $('wall').getContext('2d');
+const img = ctx.createImageData(256, 128);
+async function preview() {
+  try {
+    const px = new Uint8Array(await (await fetch('/frame', { cache: 'no-store' })).arrayBuffer());
+    for (let i = 0, j = 0; i < px.length && j < img.data.length; i += 3, j += 4) {
+      img.data[j] = px[i]; img.data[j + 1] = px[i + 1]; img.data[j + 2] = px[i + 2]; img.data[j + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  } catch { /* the state poll reports connection problems */ }
+}
+
+const meta = $('meta');
+showTab(recall('tab') === 'races' ? 'races' : 'driver');
+loadState();
+preview();
+setInterval(loadState, 3000);
+setInterval(() => { if (!$('panel-races').hidden) loadRaces(); }, 4000);
+setInterval(() => { if (!document.hidden) preview(); }, 500);
+</script>
+</body>
+</html>

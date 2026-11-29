@@ -24,7 +24,24 @@ class LiveFeed:
         self.buf = collections.deque()
         self.lags = collections.deque(maxlen=200)
         self.offset = 0.0
-        threading.Thread(target=lambda: asyncio.run(self._run()), daemon=True).start()
+        self.closed = False
+        self._loop = None
+        self._task = None
+        threading.Thread(target=lambda: asyncio.run(self._main()), daemon=True).start()
+
+    def close(self):
+        """Stop streaming (the wall switched to a replay)."""
+        self.closed = True
+        if self._loop and self._task:
+            self._loop.call_soon_threadsafe(self._task.cancel)
+
+    async def _main(self):
+        self._loop = asyncio.get_running_loop()
+        self._task = asyncio.current_task()
+        try:
+            await self._run()
+        except asyncio.CancelledError:
+            pass
 
     async def _run(self):
         rec = open(self.record_path, "a", encoding="utf-8") if self.record_path else None
@@ -35,10 +52,12 @@ class LiveFeed:
                 rec.flush()
             self.q.put(msg)
 
-        while True:
+        while not self.closed:
             try:
                 await connect_and_stream(on_message)
                 print("live feed closed, reconnecting", file=sys.stderr, flush=True)
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
                 print(f"live feed error {e!r}, reconnecting", file=sys.stderr, flush=True)
             await asyncio.sleep(3)

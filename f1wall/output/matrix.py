@@ -20,6 +20,9 @@ class MatrixOutput:
         o.brightness = brightness
         o.gpio_slowdown = gpio_slowdown
         o.row_address_type = row_addr_type
+        # The library normally switches to an unprivileged user after setting up the GPIO pins. Stay as the
+        # user we started as instead, so the remote can still save settings.json (port 80 is already open by then).
+        o.drop_privileges = False
         if panel_type:
             o.panel_type = panel_type  # e.g. "FM6126A" for panels that need an init sequence
         self.Image = Image

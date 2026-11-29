@@ -42,7 +42,7 @@ class FittedTrack:
     def __init__(self, track, bx, by, bw, bh):
         pts = [(p[0], -p[1]) for p in track.points]  # F1 y points up; screen y points down
         angles = [track.rotation] if track.rotation is not None else range(0, 180, 3)
-        best = None
+        best, best_deg = None, 0
         for deg in angles:
             a = math.radians(deg)
             ca, sa = math.cos(a), math.sin(a)
@@ -51,12 +51,14 @@ class FittedTrack:
             w, h = (max(xs) - min(xs)) or 1, (max(ys) - min(ys)) or 1
             scale = min((bw - 1) / w, (bh - 1) / h)
             if best is None or scale > best[0] * 1.001:
-                best = (scale, rot, min(xs), min(ys), w, h)
+                best, best_deg = (scale, rot, min(xs), min(ys), w, h), deg
         scale, rot, mx, my, w, h = best
         ox = bx + (bw - 1 - w * scale) / 2
         oy = by + (bh - 1 - h * scale) / 2
         self.xy = [(ox + (px - mx) * scale, oy + (py - my) * scale) for px, py in rot]
         self.ts = [p[2] for p in track.points]
+        self.placeholder = track.name == "placeholder"
+        self._transform = (math.radians(best_deg), scale, mx, my, ox, oy)
 
         # Rasterise the centre line densely (no gaps between samples), remembering how far round the
         # lap each pixel is so it can be coloured by mini-sector.
@@ -76,6 +78,13 @@ class FittedTrack:
             {(x + dx, y + dy) for x, y in center for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - center.keys()
         )
         self.start = self.at(0.0)
+
+    def project(self, x, y):
+        """Pixel position of a point in the track's own coordinates (the same ones car positions use)."""
+        a, scale, mx, my, ox, oy = self._transform
+        px, py = x, -y
+        rx, ry = px * math.cos(a) - py * math.sin(a), px * math.sin(a) + py * math.cos(a)
+        return ox + (rx - mx) * scale, oy + (ry - my) * scale
 
     def at(self, frac):
         """Pixel position (floats) of a car `frac` of the way around the lap."""

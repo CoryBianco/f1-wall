@@ -22,7 +22,49 @@ py -3.12 -m venv .venv
 .venv/Scripts/python -m f1wall.feed.record recordings/today.jsonl
 ```
 
-On the Pi: `python -m f1wall --live --output matrix` (add `--panel-type FM6126A` if the panels need it).
+On the Pi, as root (the LED library needs it, and it lets the remote use port 80):
+
+```bash
+sudo .venv/bin/python -m f1wall --live --output matrix   # add --panel-type FM6126A if the panels need it
+```
+
+## Phone remote
+
+The wall runs a small web server and prints its addresses when it starts. The remote lets you pick which
+driver the map follows (their mini-sectors, sector times and highlighted row), or follow the leader.
+
+| Where it runs | Remote | Wall preview |
+|---|---|---|
+| On the Pi (`--output matrix`), port 80 | `http://f1-wall.local/` | `http://f1-wall.local/preview` |
+| On a PC, port 8075 | `http://<PC address>:8075/control` | `http://localhost:8075/` |
+
+`f1-wall.local` works when the Pi's hostname is `f1-wall` (set it in Raspberry Pi Imager when writing the SD
+card); Raspberry Pi OS announces the name on the network by itself. Add the page to your phone's home screen
+so you don't have to type it.
+
+The choice is saved in `settings.json` and survives restarts. `--focus VER` on the command line overrides it.
+The server has no password, so it's meant for a home network; `--host 127.0.0.1` keeps it to the machine
+itself, and `--port` picks another port. On Windows, the first run asks whether Python may accept connections
+on private networks; allow it for the phone to connect.
+
+## Past races
+
+The remote's **Races** tab lists every race and sprint since 2023 from OpenF1's free history, by season, with
+no results shown. **Play** downloads a race (about a minute, a few MB) and plays it on the wall; the remote then
+shows speed buttons (1×, 2×, 4×, 8×) and **Back to live**. Each race has a **Watched** toggle, and a race marks
+itself watched when its replay reaches the chequered flag. Replays put the cars where they really were, because
+OpenF1's history includes each car's position on track.
+
+Downloads are kept in `library/`. From the command line:
+
+```bash
+.venv/Scripts/python -m f1wall.library --list              # refresh and list races (* = downloaded)
+.venv/Scripts/python -m f1wall.library --download 9662     # one race, by session key
+.venv/Scripts/python -m f1wall.library --download-year 2025
+```
+
+OpenF1 refuses all requests without a paid key while any session is live, so the list and downloads only
+work between sessions. Races already downloaded play any time.
 
 ## Where the data comes from
 

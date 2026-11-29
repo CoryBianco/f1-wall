@@ -4,7 +4,7 @@ import dataclasses
 import re
 import time
 
-from f1wall.util import hex_rgb, items, seconds, seq
+from f1wall.util import hex_rgb, items, parse_ts, seconds, seq
 
 COMPOUND = {"SOFT": "S", "MEDIUM": "M", "HARD": "H", "INTERMEDIATE": "I", "WET": "W"}
 TRACK_STATE = {"1": "green", "2": "yellow", "4": "sc", "5": "red", "6": "vsc", "7": "vsc_ending"}
@@ -68,6 +68,7 @@ class Car:
     fastest: bool = False  # holds the fastest lap of the session
     last_name: str = ""
     team: str = ""
+    xy: object = None  # real track coordinates when the data has them (replays from OpenF1, F1 TV feeds)
     investigation: bool = False  # noted or under investigation by the stewards
     penalty: object = None  # e.g. "5S", "DT", "SG" until served
 
@@ -81,6 +82,7 @@ class Alert:
 class RaceModel:
     ALERT_SECONDS = 4.0  # wall-clock time each alert stays up
     TAKEOVER_SECONDS = 12.0  # how long the chequered-flag winner screen fills the wall
+    XY_LAG = 0.5  # show real positions this far behind, so there's always a next sample to slide towards
     SETTLE_SECONDS = 1.0  # an order change must hold this long before it counts as an overtake
 
     def __init__(self, state, focus=None):
@@ -95,6 +97,7 @@ class RaceModel:
         self.seg_dur = []
         self.seg_known = []
         self.seg_last = {}
+        self.xy = {}  # car number -> (previous, latest) position samples as (t, x, y)
         # event tracking
         self.was_in_pit = {}
         self.pit_until = {}
@@ -135,8 +138,24 @@ class RaceModel:
         return False
 
     def on_message(self, t, msg):
-        """Called for every feed message in order, with its timestamp. Learns where each car is on the lap."""
-        if msg.get("kind") != "feed" or msg.get("topic") != "TimingData":
+        """Called for every feed message in order, after it's applied to the state, with its timestamp.
+
+        Learns where each car is on the lap: from real coordinates when the feed has them, otherwise
+        from mini-sector timing.
+        """
+        if msg.get("kind") == "snapshot":
+            # Everything in a snapshot (the state F1 sends when we connect) happened before we joined:
+            # take it as the new baseline instead of announcing it, even if frames already ran without data.
+            self.rc_seen = None
+            self.prev_track = None
+            self.stable_order = self.pending_order = None
+            return
+        if msg.get("kind") != "feed":
+            return
+        if msg.get("topic") in ("Position", "Position.z"):
+            self._positions(t, self.state.get(msg["topic"], {}))
+            return
+        if msg.get("topic") != "TimingData":
             return
         lines = (msg.get("data") or {}).get("Lines")
         if not isinstance(lines, dict) or not self._ensure_segments():
@@ -163,6 +182,27 @@ class RaceModel:
                 self.seg_dur[g] = d if not self.seg_known[g] else self.seg_dur[g] * 0.8 + d * 0.2
                 self.seg_known[g] = True
         self.seg_last[num] = (g, t)
+
+    def _positions(self, t, data):
+        for batch in (data.get("Position") or []) if isinstance(data, dict) else []:
+            ts = parse_ts(batch.get("Timestamp")) or t
+            for num, e in (batch.get("Entries") or {}).items():
+                if isinstance(e, dict) and (e.get("X") or e.get("Y")):
+                    cur = (ts, e["X"], e["Y"])
+                    prev = self.xy.get(num)
+                    self.xy[num] = (prev[1] if prev else cur, cur)
+
+    def _xy(self, num, now):
+        """Where a car is, sliding smoothly between the last two position samples (shown one sample behind)."""
+        pair = self.xy.get(num)
+        if not pair:
+            return None
+        (t0, x0, y0), (t1, x1, y1) = pair
+        show = now - self.XY_LAG
+        if show - t1 > 5:  # no recent position: the car has stopped reporting
+            return None
+        f = 1.0 if t1 <= t0 else min(max((show - t0) / (t1 - t0), 0.0), 1.0)
+        return x0 + (x1 - x0) * f, y0 + (y1 - y0) * f
 
     def _progress(self, num, now):
         last = self.seg_last.get(num)
@@ -217,13 +257,14 @@ class RaceModel:
                     sectors=sectors,
                     best_lap=seconds((line.get("BestLapTime") or {}).get("Value")),
                     best_lap_text=(line.get("BestLapTime") or {}).get("Value") or "",
-                    last_name=str(d.get("LastName") or "").upper(),
-                    team=str(d.get("TeamName") or "").upper(),
+                    last_name=str(d.get("LastName") or ""),
+                    team=str(d.get("TeamName") or ""),
                 )
             )
         cars.sort(key=lambda c: c.pos)
         for c in cars:
             c.progress = None if c.retired else self._progress(c.num, now)
+            c.xy = None if c.retired else self._xy(c.num, now)
             if c.in_pit:
                 self.pit_until[c.num] = float("inf")
             elif self.was_in_pit.get(c.num):
@@ -378,6 +419,15 @@ class RaceModel:
     def is_race(self):
         """Races and sprints; F1 marks both as Type "Race"."""
         return (self.state.get("SessionInfo", {}) or {}).get("Type") == "Race"
+
+    @property
+    def is_sprint(self):
+        return (self.state.get("SessionInfo", {}) or {}).get("Name") == "Sprint"
+
+    @property
+    def year(self):
+        start = str((self.state.get("SessionInfo", {}) or {}).get("StartDate") or "")
+        return start[:4] if start[:4].isdigit() else ""
 
     @property
     def show_winner(self):

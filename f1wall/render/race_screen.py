@@ -8,6 +8,7 @@ from f1wall.util import seconds
 
 WHITE = (237, 237, 237)
 GREY = (138, 138, 138)
+REPLAY_BLUE = (74, 163, 255)
 DIM = (80, 80, 80)
 RED = (255, 42, 42)
 GREEN = (43, 212, 90)
@@ -130,17 +131,15 @@ class RaceScreen:
         f.rect(164, 28, 6, 20, w.color)
         f.text(w.tla, 176, 28, WHITE, 4)
         if w.last_name:
-            f.text_center(w.last_name[:15], 58, WHITE, 2, 128, 128)
+            f.text_center(w.last_name.upper()[:15], 58, WHITE, 2, 128, 128)
         if w.team:
-            f.text_center(w.team[:31], 76, GREY, 1, 128, 128)
+            f.text_center(w.team.upper()[:31], 76, GREY, 1, 128, 128)
         f.text_center(race.meeting_short(), 108, DIM, 1, 128, 128)
 
     def _podium(self, f, race):
         """After the race the map gives way to the podium and the fastest lap."""
         f.text(race.meeting_short(), 4, 2, WHITE, 2)
-        lx = 123 - len(self.label) * 4
-        f.rect(lx - 6, 5, 3, 3, RED)
-        f.text(self.label, lx, 4, RED)
+        self._badge(f, race, with_name=False)  # the name is already the heading
 
         podium = race.podium()
         base = 96
@@ -165,11 +164,22 @@ class RaceScreen:
         text, color = race.status_line()
         f.text(text[:15], 4, 116, color, 2)
 
+    def _badge(self, f, race, with_name=True):
+        """Top right: LIVE / REPLAY 2025 (or SPRINT), and under it the race's name."""
+        live = self.label == "LIVE"
+        if live:
+            top = "LIVE SPRINT" if race.is_sprint else "LIVE"
+        else:
+            top = f"{'SPRINT' if race.is_sprint else 'REPLAY'} {race.year}".strip()
+        f.text_right(top, 123, 2, RED if live else REPLAY_BLUE)
+        if live:
+            f.rect(123 - len(top) * 4 - 4, 3, 3, 3, RED)
+        if with_name:
+            f.text_right(race.meeting_short(), 123, 8, GREY)
+
     def _map(self, f, race):
         f.text(race.header(), 4, 2, WHITE, 2)
-        lx = 123 - len(self.label) * 4
-        f.rect(lx - 6, 5, 3, 3, RED)
-        f.text(self.label, lx, 4, RED)
+        self._badge(f, race)
 
         key = race.circuit_key
         if key != self._key:
@@ -200,14 +210,19 @@ class RaceScreen:
         sx, sy = tr.start
         f.rect(round(sx) - 1, round(sy) - 1, 3, 3, WHITE)
 
+        def where(car):
+            # real coordinates when the data has them and we have the real outline; otherwise the estimate
+            if car.xy is not None and not tr.placeholder:
+                return tr.project(*car.xy)
+            return tr.at(car.progress) if car.progress is not None else None
+
         for car in reversed(race.cars):  # leader drawn last, on top
-            if car.progress is None or car is feat:
-                continue
-            x, y = tr.at(car.progress)
-            f.rect(round(x) - 1, round(y) - 1, 2, 2, dim(car.color) if car.in_pit else car.color)
-        if feat and feat.progress is not None:  # the featured car is a bigger dot, drawn on top
-            x, y = tr.at(feat.progress)
-            f.rect(round(x) - 1, round(y) - 1, 3, 3, feat.color)
+            p = None if car is feat else where(car)
+            if p:
+                f.rect(round(p[0]) - 1, round(p[1]) - 1, 2, 2, dim(car.color) if car.in_pit else car.color)
+        p = where(feat) if feat else None
+        if p:  # the featured car is a bigger dot, drawn on top
+            f.rect(round(p[0]) - 1, round(p[1]) - 1, 3, 3, feat.color)
 
         if feat:
             # the featured car's sector times: this lap's in colour, last lap's dimmed until it gets there

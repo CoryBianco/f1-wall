@@ -1,2 +1,3 @@
 websockets>=14
+certifi  # up-to-date certificates for OpenF1; some Windows certificate stores lack its root
 # On the Raspberry Pi only: Pillow, plus hzeller's rpi-rgb-led-matrix Python bindings (built from source).

@@ -1,3 +1,4 @@
+import gzip
 import json
 import statistics
 import time
@@ -22,7 +23,8 @@ class Replay:
         self.speed = speed
         self.loop = loop
         raw = []
-        with open(path, encoding="utf-8") as f:
+        opener = gzip.open if str(path).endswith(".gz") else open
+        with opener(path, "rt", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -67,6 +69,13 @@ class Replay:
 
     def clock(self):
         return self.t0 + (time.monotonic() - self.wall0) * self.speed
+
+    def set_speed(self, speed):
+        """Change speed without jumping: carry on from the current replay time."""
+        self.t0, self.wall0, self.speed = self.clock(), time.monotonic(), speed
+
+    def close(self):
+        pass
 
     def pending(self, now):
         """Messages due by `now`, as (timestamp, message). Everything before --from-lap comes out at once."""
