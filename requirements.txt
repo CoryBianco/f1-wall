@@ -1,0 +1,2 @@
+websockets>=14
+# On the Raspberry Pi only: Pillow, plus hzeller's rpi-rgb-led-matrix Python bindings (built from source).

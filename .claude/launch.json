@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "f1-wall replay",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "f1wall", "--replay", "recordings/live-2026-11-29.jsonl", "--loop"],
+      "port": 8075
+    }
+  ]
+}

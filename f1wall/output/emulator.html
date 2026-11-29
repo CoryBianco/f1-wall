@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F1 wall emulator</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1b1b; }
+  body { display: grid; place-items: center; }
+  .frame { padding: 14px; background: #0c0c0c; border-radius: 6px; }
+  canvas { display: block; }
+  #status { position: fixed; bottom: 8px; left: 12px; font: 12px system-ui, sans-serif; color: #888; }
+</style>
+</head>
+<body>
+<div class="frame"><canvas id="c"></canvas></div>
+<div id="status"></div>
+<script>
+const cv = document.getElementById('c'), cx = cv.getContext('2d'), status = document.getElementById('status');
+let W = 256, H = 128, pitch = 4, dpr = 1, bg = null;
+
+function setup() {
+  dpr = window.devicePixelRatio || 1;
+  pitch = Math.max(2, Math.min((innerWidth - 60) / W, (innerHeight - 60) / H));
+  const cw = pitch * W, ch = pitch * H;
+  cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  bg = document.createElement('canvas'); bg.width = cv.width; bg.height = cv.height;
+  const b = bg.getContext('2d'); b.setTransform(dpr, 0, 0, dpr, 0, 0);
+  b.fillStyle = '#050505'; b.fillRect(0, 0, cw, ch);
+  b.fillStyle = '#161616'; b.beginPath();
+  const r = pitch * 0.36;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const px = (x + .5) * pitch, py = (y + .5) * pitch;
+    b.moveTo(px + r, py); b.arc(px, py, r, 0, 6.2832);
+  }
+  b.fill();
+  // panel edges (the wall is a 2x2 grid of 128x64 panels)
+  b.strokeStyle = 'rgba(255,255,255,0.10)'; b.setLineDash([3, 3]); b.beginPath();
+  for (let x = 128; x < W; x += 128) { b.moveTo(x * pitch, 0); b.lineTo(x * pitch, ch); }
+  for (let y = 64; y < H; y += 64) { b.moveTo(0, y * pitch); b.lineTo(cw, y * pitch); }
+  b.stroke();
+}
+
+function draw(px) {
+  cx.setTransform(1, 0, 0, 1, 0, 0); cx.drawImage(bg, 0, 0); cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const groups = new Map(), r = pitch * 0.42;
+  for (let i = 0, n = W * H; i < n; i++) {
+    const o = i * 3, red = px[o], g = px[o + 1], bl = px[o + 2];
+    if (!(red | g | bl)) continue;
+    const key = (red << 16) | (g << 8) | bl;
+    let a = groups.get(key); if (!a) groups.set(key, a = []); a.push(i);
+  }
+  for (const [key, list] of groups) {
+    cx.fillStyle = '#' + key.toString(16).padStart(6, '0'); cx.beginPath();
+    for (const i of list) {
+      const x = (i % W + .5) * pitch, y = ((i / W | 0) + .5) * pitch;
+      cx.moveTo(x + r, y); cx.arc(x, y, r, 0, 6.2832);
+    }
+    cx.fill();
+  }
+}
+
+async function loop() {
+  try {
+    const res = await fetch('/frame', { cache: 'no-store' });
+    const w = +res.headers.get('X-Width'), h = +res.headers.get('X-Height');
+    if (w && h && (w !== W || h !== H)) { W = w; H = h; setup(); }
+    draw(new Uint8Array(await res.arrayBuffer()));
+    status.textContent = '';
+  } catch (e) {
+    status.textContent = 'Waiting for the wall to start…';
+  }
+  setTimeout(loop, 100);
+}
+
+addEventListener('resize', setup);
+setup(); loop();
+</script>
+</body>
+</html>
