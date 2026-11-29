@@ -1,5 +1,6 @@
 """The race layout for a 256x128 wall: track map on the left panel pair, timing tower on the right."""
 import bisect
+import math
 import time
 
 from f1wall.track import Track
@@ -58,6 +59,28 @@ def icon(f, name, color, x, y):
                 f.put(x + b, y + r, color)
 
 
+GOLD = (255, 196, 40)
+TROPHY = (
+    "..#########..",
+    "##.#######.##",
+    "#..#######..#",
+    "#..#######..#",
+    ".#..#####..#.",
+    "..#..###..#..",
+    "......#......",
+    "......#......",
+    ".....###.....",
+    "....#####....",
+)
+
+
+def draw_sprite(f, rows, x, y, color):
+    for r, line in enumerate(rows):
+        for c, ch in enumerate(line):
+            if ch == "#":
+                f.put(x + c, y + r, color)
+
+
 def fmt_sector(s):
     """'32.414' stays as is; a sector over a minute becomes '1:02.3' to fit 6 characters."""
     v = seconds(s)
@@ -78,8 +101,69 @@ class RaceScreen:
 
     def render(self, frame, race):
         frame.clear()
-        self._map(frame, race)
+        if race.show_winner:
+            self._winner(frame, race)
+            return
+        if race.show_podium:
+            self._podium(frame, race)
+        else:
+            self._map(frame, race)
         self._tower(frame, race)
+
+    def _winner(self, f, race):
+        """Chequered flag: a waving flag on the left half, the winner on the right."""
+        t = time.monotonic()
+        f.rect(6, 8, 1, 113, GREY)  # flagpole
+        for x in range(8, 120):
+            phase = x / 16 - t * 4
+            wave = round(math.sin(phase) * 5)
+            shade = int(237 * (0.7 + 0.3 * math.cos(phase)))  # brighter where the cloth faces us
+            for band in range(13):
+                if ((x - 8) // 8 + band) % 2 == 0:
+                    f.rect(x, 14 + band * 8 + wave, 1, 8, (shade, shade, shade))
+
+        podium = race.podium()
+        if not podium:
+            return
+        w = podium[0]
+        f.text_center("WINNER", 8, GREY, 2, 128, 128)
+        f.rect(164, 28, 6, 20, w.color)
+        f.text(w.tla, 176, 28, WHITE, 4)
+        if w.last_name:
+            f.text_center(w.last_name[:15], 58, WHITE, 2, 128, 128)
+        if w.team:
+            f.text_center(w.team[:31], 76, GREY, 1, 128, 128)
+        f.text_center(race.meeting_short(), 108, DIM, 1, 128, 128)
+
+    def _podium(self, f, race):
+        """After the race the map gives way to the podium and the fastest lap."""
+        f.text(race.meeting_short(), 4, 2, WHITE, 2)
+        lx = 123 - len(self.label) * 4
+        f.rect(lx - 6, 5, 3, 3, RED)
+        f.text(self.label, lx, 4, RED)
+
+        podium = race.podium()
+        base = 96
+        # (finishing position, block x, block height): P2 on the left, P1 in the middle, P3 on the right
+        for pos, bx, h in ((2, 9, 30), (1, 47, 42), (3, 85, 22)):
+            if pos > len(podium):
+                continue
+            car = podium[pos - 1]
+            f.rect(bx, base - h, 34, h, dim(car.color, 0.45))
+            f.text_center(str(pos), base - h + 4, WHITE, 3, bx, 34)
+            f.text_center(car.tla, base - h - 12, WHITE, 2, bx, 34)
+        if podium:
+            draw_sprite(f, TROPHY, 57, 28, GOLD)
+
+        fl = race.fastest_car()
+        if fl:
+            icon(f, "watch", PURPLE, 4, 102)
+            f.text(fl.tla, 12, 102, WHITE)
+            f.text(fl.best_lap_text, 28, 102, PURPLE)
+            f.text("FASTEST LAP", 64, 102, GREY)
+
+        text, color = race.status_line()
+        f.text(text[:15], 4, 116, color, 2)
 
     def _map(self, f, race):
         f.text(race.header(), 4, 2, WHITE, 2)

@@ -42,6 +42,12 @@ class Frame:
             x += ADVANCE * scale
         return x
 
+    def text_center(self, s, y, color, scale=1, x0=0, width=None):
+        """Draw text centred in the span x0 .. x0 + width (the whole frame by default)."""
+        s = str(s)
+        width = self.width if width is None else width
+        return self.text(s, x0 + (width - (len(s) * ADVANCE * scale - scale)) // 2, y, color, scale)
+
     def text_right(self, s, right, y, color, scale=1):
         """Draw text so it ends at x = right (inclusive)."""
         s = str(s)

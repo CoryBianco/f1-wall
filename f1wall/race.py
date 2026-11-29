@@ -64,7 +64,10 @@ class Car:
     segments: list = dataclasses.field(default_factory=list)  # mini-sector statuses this lap, in order
     sectors: list = dataclasses.field(default_factory=list)  # (value, previous value, overall best, personal best)
     best_lap: object = None  # seconds
+    best_lap_text: str = ""  # as F1 sends it, e.g. "1:26.852"
     fastest: bool = False  # holds the fastest lap of the session
+    last_name: str = ""
+    team: str = ""
     investigation: bool = False  # noted or under investigation by the stewards
     penalty: object = None  # e.g. "5S", "DT", "SG" until served
 
@@ -77,6 +80,7 @@ class Alert:
 
 class RaceModel:
     ALERT_SECONDS = 4.0  # wall-clock time each alert stays up
+    TAKEOVER_SECONDS = 12.0  # how long the chequered-flag winner screen fills the wall
     SETTLE_SECONDS = 1.0  # an order change must hold this long before it counts as an overtake
 
     def __init__(self, state, focus=None):
@@ -105,6 +109,7 @@ class RaceModel:
         self.rc_seen = None
         self.stewards = {}  # car number -> {"inv": bool, "pen": "5S" | "DT" | "SG" | None}
         self.finished = False
+        self.takeover_until = 0.0
         self.alerts = collections.deque()
         self.alert = None
         self.alert_until = 0.0
@@ -211,6 +216,9 @@ class RaceModel:
                     segments=segments,
                     sectors=sectors,
                     best_lap=seconds((line.get("BestLapTime") or {}).get("Value")),
+                    best_lap_text=(line.get("BestLapTime") or {}).get("Value") or "",
+                    last_name=str(d.get("LastName") or "").upper(),
+                    team=str(d.get("TeamName") or "").upper(),
                 )
             )
         cars.sort(key=lambda c: c.pos)
@@ -328,9 +336,10 @@ class RaceModel:
                 continue
             if m.get("Flag") == "CHEQUERED":
                 if not self.finished and not first:
-                    self._push("CHEQUERED FLAG", WHITE, urgent=True)
-                    if self.cars:
-                        self._push(f"WINNER {self.cars[0].tla}", WHITE)
+                    if self.is_race:
+                        self.takeover_until = time.monotonic() + self.TAKEOVER_SECONDS  # the winner screen
+                    else:
+                        self._push("CHEQUERED FLAG", WHITE, urgent=True)
                 self.finished = True
             elif m.get("Category") != "Flag":
                 self._stewards(m.get("Message") or "", announce=not first)
@@ -364,6 +373,34 @@ class RaceModel:
     @property
     def track_state(self):
         return self.prev_track or "green"
+
+    @property
+    def is_race(self):
+        """Races and sprints; F1 marks both as Type "Race"."""
+        return (self.state.get("SessionInfo", {}) or {}).get("Type") == "Race"
+
+    @property
+    def show_winner(self):
+        return time.monotonic() < self.takeover_until
+
+    @property
+    def show_podium(self):
+        return self.finished and self.is_race
+
+    def podium(self):
+        return [c for c in self.cars if not c.retired][:3]
+
+    def fastest_car(self):
+        return next((c for c in self.cars if c.fastest), None)
+
+    def meeting_short(self, limit=11):
+        """'Qatar Grand Prix' -> 'QATAR GP'; falls back to the venue when that's too long ('JEDDAH GP')."""
+        meeting = (self.state.get("SessionInfo", {}) or {}).get("Meeting") or {}
+        name = str(meeting.get("Name") or "").upper().replace("GRAND PRIX", "GP").strip()
+        if len(name) <= limit:
+            return name
+        venue = str(meeting.get("Location") or "").upper()
+        return (f"{venue} GP" if len(venue) + 3 <= limit else venue)[:limit]
 
     @property
     def featured(self):
@@ -407,7 +444,7 @@ class RaceModel:
         if state == "red":
             return "RED FLAG", RED
         if self.finished:
-            return "FINISHED", WHITE
+            return "CHEQUERED FLAG", WHITE
         if self.battles:
             a, c, iv = self.battles[0]
             return f"P{a.pos} {a.tla} {c.tla} {iv:.1f}", AMBER
