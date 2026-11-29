@@ -169,15 +169,18 @@ function renderState(s) {
   $('golive').hidden = !replay;
   const speeds = $('speeds');
   speeds.hidden = !replay;
-  speeds.replaceChildren(...s.speeds.map(v => {
-    const b = document.createElement('button');
-    b.className = 'chip';
-    b.textContent = v + '×';
-    b.setAttribute('aria-pressed', String(v === s.speed));
-    b.setAttribute('aria-label', `Play at ${v} times speed`);
-    b.onclick = () => post('/api/speed', { speed: v }).then(loadState, () => offline($('note')));
-    return b;
-  }));
+  if (!speeds.children.length) {  // built once, so a tap never lands on a button that's being replaced
+    speeds.append(...s.speeds.map(v => {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.textContent = v + '×';
+      b.dataset.speed = v;
+      b.setAttribute('aria-label', `Play at ${v} times speed`);
+      b.onclick = () => post('/api/speed', { speed: v }).then(() => setTimeout(loadState, 300), () => offline($('note')));
+      return b;
+    }));
+  }
+  for (const b of speeds.children) b.setAttribute('aria-pressed', String(Number(b.dataset.speed) === s.speed));
 
   $('leader').setAttribute('aria-pressed', String(!s.focus));
   const note = $('note');
@@ -212,7 +215,7 @@ $('golive').onclick = () => post('/api/live').then(() => setTimeout(loadState, 4
 function statusText(r) {
   if (r.status && r.status.state === 'error') return { text: r.status.detail, error: true };
   if (r.status) return { text: r.status.state === 'queued' ? 'Waiting to download…' : `Downloading… ${r.status.detail}` };
-  return { text: r.downloaded ? 'Ready to play' : 'Downloads when you press play (about a minute)' };
+  return { text: r.downloaded ? 'Ready to play' : 'Downloads when you press play (a few minutes)' };
 }
 
 function renderRaces(data, force) {

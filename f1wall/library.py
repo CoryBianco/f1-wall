@@ -101,7 +101,13 @@ def convert(meta, data, locations):
             starts.append(parse_ts(l2["date_start"]) - l1["lap_duration"])
     t0 = min(starts) if starts else (parse_ts(meta.get("start")) or 0) + 180
     begin = t0 - LEAD_IN
-    total_laps = max((n for ls in laps_by.values() for n in ls), default=0)
+    # race distance from the winner's result; OpenF1 also lists the winner's cool-down lap, with no time
+    winner_laps = [r.get("number_of_laps") for r in data.get("session_result", []) if r.get("position") == 1]
+    total_laps = winner_laps[0] if winner_laps and winner_laps[0] else max(
+        (n for ls in laps_by.values() for n, r in ls.items() if r.get("lap_duration")), default=0)
+    for ls in laps_by.values():
+        for n in [n for n in ls if total_laps and n > total_laps]:
+            del ls[n]
 
     seg_counts = []
     for s in (1, 2, 3):
@@ -256,13 +262,15 @@ def convert(meta, data, locations):
                 msg(t, "TimingAppData", line(num, {"Stints": {str(i): stint_entry(r)}}))
 
     for r in data.get("pit", []):
-        t = parse_ts(r.get("date"))
-        if not t or t < begin:
+        # OpenF1 stamps a stop when the car leaves the pit lane (checked against positions at Qatar 2026),
+        # so the car was in the pit lane for the lane time *before* that.
+        out_at = parse_ts(r.get("date"))
+        lane = r.get("lane_duration") or r.get("pit_duration") or 22
+        if not out_at or out_at < begin:
             continue
-        lane = r.get("pit_duration") or r.get("lane_duration") or 22
         num = str(r["driver_number"])
-        msg(t, "TimingData", line(num, {"InPit": True}))
-        msg(t + lane, "TimingData", line(num, {"InPit": False, "PitOut": True}))
+        msg(out_at - lane, "TimingData", line(num, {"InPit": True}))
+        msg(out_at, "TimingData", line(num, {"InPit": False, "PitOut": True}))
 
     status, yellows = "1", set()
     for i, r in enumerate(rc_rows[len(early_rc):], len(early_rc)):

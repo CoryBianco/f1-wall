@@ -74,8 +74,15 @@ work between sessions. Races already downloaded play any time.
 - **Car positions on the map** are estimated from mini-sector timing: each lap has about 26 mini-sectors, and
   the app learns how long each one takes, then moves each car smoothly between the ones it has passed.
 - **Track outlines** come from one lap of OpenF1 location data, built once per circuit with
-  `tools/make_track.py` and saved in `tracks/`. OpenF1's history is free, but it refuses requests while a
-  session is live. Without an outline, the map falls back to an oval.
+  `tools/make_track.py` (or when a race from that circuit is downloaded) and saved in `tracks/`. OpenF1's
+  history is free, but it refuses requests while a session is live. Without an outline, the map falls back
+  to an oval.
+
+## Credits
+
+The track outlines in `tracks/` are derived from [OpenF1](https://openf1.org) data, © OpenF1, licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). This is a personal, non-commercial
+project and isn't associated with Formula 1 or the FIA.
 
 ## Layout
 

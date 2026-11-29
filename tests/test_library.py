@@ -31,6 +31,8 @@ def sample_race():
         "laps": [
             lap(1, 1, None, [31.0, 30.0, 29.0]), lap(1, 2, T + 90, [30.5, 30.0, 29.5]),
             lap(4, 1, None, [31.5, 30.0, 29.0]), lap(4, 2, T + 90.5, [30.0, 29.0, 29.0], statuses=2049),
+            # the winner's cool-down lap: OpenF1 lists it with a start and no time
+            {"driver_number": 4, "lap_number": 3, "date_start": iso(T + 178.5), "lap_duration": None},
         ],
         "position": [
             {"date": iso(T - 200), "driver_number": 1, "position": 1},
@@ -43,14 +45,15 @@ def sample_race():
             {"driver_number": 1, "stint_number": 1, "lap_start": 1, "lap_end": 2, "compound": "MEDIUM", "tyre_age_at_start": 0},
             {"driver_number": 4, "stint_number": 1, "lap_start": 1, "lap_end": 2, "compound": "HARD", "tyre_age_at_start": 3},
         ],
-        "pit": [],
+        # stamped when the car leaves the pit lane, 25 s after going in
+        "pit": [{"date": iso(T + 70), "driver_number": 1, "lap_number": 1, "lane_duration": 25.0, "pit_duration": 25.0}],
         "race_control": [
             {"date": iso(T + 20), "category": "Flag", "flag": "YELLOW", "scope": "Sector", "sector": 5, "message": "YELLOW IN TRACK SECTOR 5"},
             {"date": iso(T + 40), "category": "Flag", "flag": "CLEAR", "scope": "Sector", "sector": 5, "message": "CLEAR IN TRACK SECTOR 5"},
             {"date": iso(T + 179), "category": "Flag", "flag": "CHEQUERED", "scope": "Track", "message": "CHEQUERED FLAG"},
         ],
         "starting_grid": [],
-        "session_result": [{"driver_number": 4, "position": 1}, {"driver_number": 1, "position": 2}],
+        "session_result": [{"driver_number": 4, "position": 1, "number_of_laps": 2}, {"driver_number": 1, "position": 2, "number_of_laps": 2}],
     }
     locations = {
         "1": [(T + i, 100.0 + i, 200.0, 0) for i in range(0, 180)],
@@ -91,10 +94,16 @@ class ConvertTest(unittest.TestCase):
                 if abs(t - (T + 60)) < 0.3:
                     race.update(t)
                     mid = {c.tla: c for c in race.cars}
+                if abs(t - (T + 30)) < 0.3:
+                    race.update(t)
+                    before_pit = {c.tla: c.in_pit for c in race.cars}
             race.update(replay.msgs[-1][0])
 
         self.assertEqual(statuses, ["2", "1"])  # yellow, then clear
         self.assertIsNotNone(mid["VER"].xy, "replays carry real car positions")
+        self.assertFalse(before_pit["VER"], "not in the pits 40 s before leaving them")
+        self.assertTrue(mid["VER"].in_pit, "in the pit lane during the 25 s before the pit stop's timestamp")
+        self.assertEqual(state.get("LapCount")["TotalLaps"], 2, "the cool-down lap isn't race distance")
         self.assertEqual([c.tla for c in race.cars], ["NOR", "VER"])
         self.assertTrue(race.finished)
         nor = race.cars[0]

@@ -1,4 +1,12 @@
+import unicodedata
+
 from f1wall.render.font import ADVANCE, GLYPHS
+
+
+def plain(s):
+    """Upper case without accents, which the pixel font doesn't have: 'São Paulo' -> 'SAO PAULO'."""
+    s = unicodedata.normalize("NFKD", str(s).upper())
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
 
 
 class Frame:
@@ -30,7 +38,7 @@ class Frame:
 
     def text(self, s, x, y, color, scale=1):
         """Draw text in the 3x5 font; returns the x after the last character."""
-        for ch in str(s).upper():
+        for ch in plain(s):
             glyph = GLYPHS.get(ch, GLYPHS["?"])
             for r, bits in enumerate(glyph):
                 for b in range(3):
